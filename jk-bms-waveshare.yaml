@@ -110,5 +110,5 @@ switch:
       name: "Ładowanie"
     discharging:
       name: "Rozładowanie"
-    balancer:
-      name: "Balancing:"
+    balancing:
+      name: "Balanser:"
