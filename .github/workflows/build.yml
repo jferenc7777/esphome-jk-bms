@@ -1,0 +1,20 @@
+name: Build ESPHome Firmware
+on:
+  push:
+    paths:
+      - 'jk-bms-waveshare.yaml'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: esphome/build-action@v1
+        with:
+          yaml_file: jk-bms-waveshare.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jk-bms-firmware
+          path: .esphome/build/jk-bms-monitor/.pioenvs/jk-bms-monitor/firmware.bin
