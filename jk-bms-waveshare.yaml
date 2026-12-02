@@ -8,8 +8,8 @@ esp32:
     type: arduino
 
 wifi:
-  ssid: "TUTAJ_WPISZ_NAZWE_WIFI"
-  password: "TUTAJ_WPISZ_HASLO_WIFI"
+  ssid: "T-Mobile_Swiatlowod_3916"
+  password: "03823331022744644958"
   ap:
     ssid: "JK-BMS-Fallback"
 
