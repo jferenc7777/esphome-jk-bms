@@ -11,9 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: esphome/build-action@v1
+      - uses: actions/setup-python@v5
         with:
-          yaml_file: jk-bms-waveshare.yaml
+          python-version: '3.12'
+      - run: pip install esphome
+      - run: esphome compile jk-bms-waveshare.yaml
       - uses: actions/upload-artifact@v4
         with:
           name: jk-bms-firmware
