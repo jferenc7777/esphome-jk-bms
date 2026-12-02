@@ -1,0 +1,176 @@
+esphome:
+  name: jk-bms-monitor
+  friendly_name: JK BMS Magazyn
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: arduino
+
+wifi:
+  ssid: "T-Mobile_Swiatlowod_3916"
+  password: "03823331022744644958"
+  ap:
+    ssid: "JK-BMS-Fallback"
+
+captive_portal:
+
+web_server:
+  port: 80
+
+logger:
+  level: INFO
+
+api:
+
+ota:
+  platform: esphome
+
+external_components:
+  - source: github://syssi/esphome-jk-bms@main
+    refresh: 0s
+
+uart:
+  - id: uart_0
+    tx_pin: GPIO17
+    rx_pin: GPIO18
+    baud_rate: 115200
+
+jk_bms_modbus:
+  - id: bms0
+    uart_id: uart_0
+    address: 0x01
+    flow_control_pin: GPIO21
+    update_interval: 5s
+
+  - id: bms1
+    uart_id: uart_0
+    address: 0x02
+    flow_control_pin: GPIO21
+    update_interval: 5s
+
+sensor:
+  - platform: jk_bms_modbus
+    jk_bms_modbus_id: bms0
+    total_voltage:
+      name: "Box 1 Napięcie"
+    current:
+      name: "Box 1 Prąd"
+    power:
+      name: "Box 1 Moc"
+    state_of_charge:
+      name: "Box 1 SOC"
+    min_cell_voltage:
+      name: "Box 1 Min Ogniwo"
+    max_cell_voltage:
+      name: "Box 1 Max Ogniwo"
+    delta_cell_voltage:
+      name: "Box 1 Różnica Ogniw"
+    temperature_sensor_1:
+      name: "Box 1 Temp 1"
+    temperature_sensor_2:
+      name: "Box 1 Temp 2"
+    cell_voltage_1:
+      name: "Box 1 Ogniwo 01"
+    cell_voltage_2:
+      name: "Box 1 Ogniwo 02"
+    cell_voltage_3:
+      name: "Box 1 Ogniwo 03"
+    cell_voltage_4:
+      name: "Box 1 Ogniwo 04"
+    cell_voltage_5:
+      name: "Box 1 Ogniwo 05"
+    cell_voltage_6:
+      name: "Box 1 Ogniwo 06"
+    cell_voltage_7:
+      name: "Box 1 Ogniwo 07"
+    cell_voltage_8:
+      name: "Box 1 Ogniwo 08"
+    cell_voltage_9:
+      name: "Box 1 Ogniwo 09"
+    cell_voltage_10:
+      name: "Box 1 Ogniwo 10"
+    cell_voltage_11:
+      name: "Box 1 Ogniwo 11"
+    cell_voltage_12:
+      name: "Box 1 Ogniwo 12"
+    cell_voltage_13:
+      name: "Box 1 Ogniwo 13"
+    cell_voltage_14:
+      name: "Box 1 Ogniwo 14"
+    cell_voltage_15:
+      name: "Box 1 Ogniwo 15"
+    cell_voltage_16:
+      name: "Box 1 Ogniwo 16"
+
+  - platform: jk_bms_modbus
+    jk_bms_modbus_id: bms1
+    total_voltage:
+      name: "Box 2 Napięcie"
+    current:
+      name: "Box 2 Prąd"
+    power:
+      name: "Box 2 Moc"
+    state_of_charge:
+      name: "Box 2 SOC"
+    min_cell_voltage:
+      name: "Box 2 Min Ogniwo"
+    max_cell_voltage:
+      name: "Box 2 Max Ogniwo"
+    delta_cell_voltage:
+      name: "Box 2 Różnica Ogniw"
+    temperature_sensor_1:
+      name: "Box 2 Temp 1"
+    temperature_sensor_2:
+      name: "Box 2 Temp 2"
+    cell_voltage_1:
+      name: "Box 2 Ogniwo 01"
+    cell_voltage_2:
+      name: "Box 2 Ogniwo 02"
+    cell_voltage_3:
+      name: "Box 2 Ogniwo 03"
+    cell_voltage_4:
+      name: "Box 2 Ogniwo 04"
+    cell_voltage_5:
+      name: "Box 2 Ogniwo 05"
+    cell_voltage_6:
+      name: "Box 2 Ogniwo 06"
+    cell_voltage_7:
+      name: "Box 2 Ogniwo 07"
+    cell_voltage_8:
+      name: "Box 2 Ogniwo 08"
+    cell_voltage_9:
+      name: "Box 2 Ogniwo 09"
+    cell_voltage_10:
+      name: "Box 2 Ogniwo 10"
+    cell_voltage_11:
+      name: "Box 2 Ogniwo 11"
+    cell_voltage_12:
+      name: "Box 2 Ogniwo 12"
+    cell_voltage_13:
+      name: "Box 2 Ogniwo 13"
+    cell_voltage_14:
+      name: "Box 2 Ogniwo 14"
+    cell_voltage_15:
+      name: "Box 2 Ogniwo 15"
+    cell_voltage_16:
+      name: "Box 2 Ogniwo 16"
+
+switch:
+  - platform: jk_bms_modbus
+    jk_bms_modbus_id: bms0
+    charging:
+      name: "Box 1 Ładowanie"
+    discharging:
+      name: "Box 1 Rozładowanie"
+    balancer:
+      name: "Box 1 Balanser"
+
+  - platform: jk_bms_modbus
+    jk_bms_modbus_id: bms1
+    charging:
+      name: "Box 2 Ładowanie"
+    discharging:
+      name: "Box 2 Rozładowanie"
+    balancer:
+      name: "Box 2 Balanser"
