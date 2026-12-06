@@ -207,7 +207,7 @@ switch:
     name: "TRYB ZASTĘPCZY BLUETOOTH (Zamiast RS485)"
     icon: "mdi:bluetooth-connect"
     optimistic: true
-    restore_value: true
+        restore_mode: RESTORE_DEFAULT_OFF
     web_server: { sorting_group_id: group_system, sorting_weight: 1 }
     turn_on_action:
       - lambda: |-
