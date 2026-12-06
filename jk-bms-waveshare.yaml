@@ -1,15 +1,32 @@
 esphome:
   name: jk-bms-monitor
   friendly_name: JK BMS Magazyn
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          auto parse_mac = [](const std::string &str) -> uint64_t {
+            unsigned int b[6];
+            if (sscanf(str.c_str(), "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+              return ((uint64_t)b[0] << 40) | ((uint64_t)b[1] << 32) | ((uint64_t)b[2] << 24) |
+                     ((uint64_t)b[3] << 16) | ((uint64_t)b[4] << 8) | (uint64_t)b[5];
+            }
+            return 0;
+          };
+          uint64_t mac0 = parse_mac(id(ble_mac_p1).state);
+          if (mac0 != 0) id(ble_client_0).set_address(mac0);
+          uint64_t mac1 = parse_mac(id(ble_mac_p2).state);
+          if (mac1 != 0) id(ble_client_1).set_address(mac1);
 
 esp32:
   board: esp32-s3-devkitc-1
   framework:
-    type: arduino
+    type: esp-idf
 
 wifi:
-  ssid: "T-Mobile_Swiatlowod_3916"
-  password: "03823331022744644958"
+  networks:
+    - ssid: "T-Mobile_Swiatlowod_3916"
+      password: "03823331022744644958"
   ap:
     ssid: "JK-BMS-Fallback"
 
@@ -17,6 +34,23 @@ captive_portal:
 
 web_server:
   port: 80
+  version: 3
+  sorting_groups:
+    - id: group_system
+      name: "0. Sterowanie Trybem, Bluetooth i Wi-Fi"
+      sorting_weight: 5
+    - id: group_p1_main
+      name: "1. Pakiet 1 (Podsumowanie i Przełączniki)"
+      sorting_weight: 10
+    - id: group_p1_cells
+      name: "2. Pakiet 1 (Ogniwa 01-16)"
+      sorting_weight: 20
+    - id: group_p2_main
+      name: "3. Pakiet 2 (Podsumowanie i Przełączniki)"
+      sorting_weight: 30
+    - id: group_p2_cells
+      name: "4. Pakiet 2 (Ogniwa 01-16)"
+      sorting_weight: 40
 
 logger:
   level: INFO
@@ -31,82 +65,424 @@ external_components:
       type: local
       path: components
 
+globals:
+  - id: ble_scan_active
+    type: bool
+    initial_value: 'false'
+  - id: ble_found_list
+    type: std::string
+    initial_value: '"Kliknij Skanuj, aby wyszukać BMS-y..."'
 uart:
   - id: uart_0
     tx_pin: GPIO17
     rx_pin: GPIO18
     baud_rate: 115200
-    rx_buffer_size: 384
+    rx_buffer_size: 512
 
-jk_modbus:
+modbus:
   - id: modbus0
     uart_id: uart_0
     flow_control_pin: GPIO21
-    rx_timeout: 50ms
 
-jk_bms:
-  - id: bms0
-    jk_modbus_id: modbus0
+modbus_controller:
+  - id: pb_rs485_1
+    address: 0x01
+    modbus_id: modbus0
+    setup_priority: -10
+    update_interval: 5s
+  - id: pb_rs485_2
+    address: 0x02
+    modbus_id: modbus0
+    setup_priority: -10
     update_interval: 5s
 
-sensor:
-  - platform: jk_bms
-    jk_bms_id: bms0
-    total_voltage:
-      name: "Napięcie Pakietu"
-    current:
-      name: "Prąd"
-    power:
-      name: "Moc"
-    state_of_charge:
-      name: "SOC"
-    min_cell_voltage:
-      name: "Min Ogniwo"
-    max_cell_voltage:
-      name: "Max Ogniwo"
-    delta_cell_voltage:
-      name: "Różnica Ogniw"
-    temperature_sensor_1:
-      name: "Temp 1"
-    temperature_sensor_2:
-      name: "Temp 2"
-    cell_voltage_1:
-      name: "Ogniwo 01"
-    cell_voltage_2:
-      name: "Ogniwo 02"
-    cell_voltage_3:
-      name: "Ogniwo 03"
-    cell_voltage_4:
-      name: "Ogniwo 04"
-    cell_voltage_5:
-      name: "Ogniwo 05"
-    cell_voltage_6:
-      name: "Ogniwo 06"
-    cell_voltage_7:
-      name: "Ogniwo 07"
-    cell_voltage_8:
-      name: "Ogniwo 08"
-    cell_voltage_9:
-      name: "Ogniwo 09"
-    cell_voltage_10:
-      name: "Ogniwo 10"
-    cell_voltage_11:
-      name: "Ogniwo 11"
-    cell_voltage_12:
-      name: "Ogniwo 12"
-    cell_voltage_13:
-      name: "Ogniwo 13"
-    cell_voltage_14:
-      name: "Ogniwo 14"
-    cell_voltage_15:
-      name: "Ogniwo 15"
-    cell_voltage_16:
-      name: "Ogniwo 16"
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+  on_ble_advertise:
+    then:
+      - lambda: |-
+          if (!id(ble_scan_active)) return;
+          std::string name = x.get_name();
+          std::string mac = x.address_str();
+          if (name.find("JK") != std::string::npos || name.find("PB") != std::string::npos || !name.empty()) {
+            std::string entry = name + " [" + mac + "]";
+            if (id(ble_found_list).find(mac) == std::string::npos) {
+              if (id(ble_found_list).find("Kliknij") != std::string::npos || id(ble_found_list).find("Skanowanie") != std::string::npos) {
+                id(ble_found_list) = entry;
+              } else {
+                id(ble_found_list) += " | " + entry;
+              }
+              id(ble_scan_results).publish_state(id(ble_found_list));
+            }
+          }
+
+ble_client:
+  - mac_address: "00:00:00:00:00:00"
+    id: ble_client_0
+    auto_connect: false
+  - mac_address: "00:00:00:00:00:00"
+    id: ble_client_1
+    auto_connect: false
+
+jk_bms_ble:
+  - id: pb_ble_1
+    ble_client_id: ble_client_0
+    protocol_version: JK02_32S
+    throttle: 2s
+  - id: pb_ble_2
+    ble_client_id: ble_client_1
+    protocol_version: JK02_32S
+    throttle: 2s
+text:
+  - platform: template
+    id: ble_mac_p1
+    name: "Adres MAC BLE Pakiet 1 (np. C8:47:80:11:22:33)"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "00:00:00:00:00:00"
+    web_server: { sorting_group_id: group_system, sorting_weight: 2 }
+    on_value:
+      then:
+        - lambda: |-
+            unsigned int b[6];
+            if (sscanf(x.c_str(), "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+              uint64_t mac = ((uint64_t)b[0] << 40) | ((uint64_t)b[1] << 32) | ((uint64_t)b[2] << 24) |
+                             ((uint64_t)b[3] << 16) | ((uint64_t)b[4] << 8) | (uint64_t)b[5];
+              id(ble_client_0).set_address(mac);
+            }
+
+  - platform: template
+    id: ble_mac_p2
+    name: "Adres MAC BLE Pakiet 2 (np. C8:47:80:44:55:66)"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "00:00:00:00:00:00"
+    web_server: { sorting_group_id: group_system, sorting_weight: 3 }
+    on_value:
+      then:
+        - lambda: |-
+            unsigned int b[6];
+            if (sscanf(x.c_str(), "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+              uint64_t mac = ((uint64_t)b[0] << 40) | ((uint64_t)b[1] << 32) | ((uint64_t)b[2] << 24) |
+                             ((uint64_t)b[3] << 16) | ((uint64_t)b[4] << 8) | (uint64_t)b[5];
+              id(ble_client_1).set_address(mac);
+            }
+
+text_sensor:
+  - platform: template
+    id: ble_scan_results
+    name: "Wykryte urządzenia Bluetooth w pobliżu"
+    web_server: { sorting_group_id: group_system, sorting_weight: 5 }
+    lambda: 'return id(ble_found_list);'
+    update_interval: 3s
+
+button:
+  - platform: template
+    name: "Skanuj urządzenia Bluetooth (15s)"
+    icon: "mdi:bluetooth-search"
+    web_server: { sorting_group_id: group_system, sorting_weight: 4 }
+    on_press:
+      - lambda: |-
+          id(ble_found_list) = "Skanowanie eteru (15s)...";
+          id(ble_scan_results).publish_state(id(ble_found_list));
+          id(ble_scan_active) = true;
+      - delay: 15s
+      - lambda: |-
+          id(ble_scan_active) = false;
+          if (id(ble_found_list).find("Skanowanie") != std::string::npos) {
+            id(ble_found_list) = "Nie znaleziono żadnych urządzeń BLE.";
+            id(ble_scan_results).publish_state(id(ble_found_list));
+          }
+
+  - platform: restart
+    name: "Restartuj płytkę ESP32-S3"
+    web_server: { sorting_group_id: group_system, sorting_weight: 6 }
 
 switch:
-  - platform: jk_bms
-    jk_bms_id: bms0
-    charging:
-      name: "Ładowanie"
-    discharging:
-      name: "Rozładowanie"
+  - platform: template
+    id: use_ble_backup
+    name: "TRYB ZASTĘPCZY BLUETOOTH (Zamiast RS485)"
+    icon: "mdi:bluetooth-connect"
+    optimistic: true
+    restore_value: true
+    web_server: { sorting_group_id: group_system, sorting_weight: 1 }
+    turn_on_action:
+      - lambda: |-
+          if (id(ble_mac_p1).state != "00:00:00:00:00:00") id(ble_client_0).set_enabled(true);
+          if (id(ble_mac_p2).state != "00:00:00:00:00:00") id(ble_client_1).set_enabled(true);
+    turn_off_action:
+      - lambda: |-
+          id(ble_client_0).set_enabled(false);
+          id(ble_client_1).set_enabled(false);
+
+  - platform: jk_bms_ble
+    jk_bms_ble_id: pb_ble_1
+    charging: { id: ble1_chg, internal: true }
+    discharging: { id: ble1_dis, internal: true }
+    balancer: { id: ble1_bal, internal: true }
+
+  - platform: jk_bms_ble
+    jk_bms_ble_id: pb_ble_2
+    charging: { id: ble2_chg, internal: true }
+    discharging: { id: ble2_dis, internal: true }
+    balancer: { id: ble2_bal, internal: true }
+
+  - platform: modbus_controller
+    modbus_controller_id: pb_rs485_1
+    id: rs1_chg
+    internal: true
+    register_type: holding
+    address: 0x1070
+    bitmask: 0x0001
+  - platform: modbus_controller
+    modbus_controller_id: pb_rs485_1
+    id: rs1_dis
+    internal: true
+    register_type: holding
+    address: 0x1074
+    bitmask: 0x0001
+
+  - platform: modbus_controller
+    modbus_controller_id: pb_rs485_2
+    id: rs2_chg
+    internal: true
+    register_type: holding
+    address: 0x1070
+    bitmask: 0x0001
+  - platform: modbus_controller
+    modbus_controller_id: pb_rs485_2
+    id: rs2_dis
+    internal: true
+    register_type: holding
+    address: 0x1074
+    bitmask: 0x0001
+
+  - platform: template
+    name: "P1 Ładowanie"
+    web_server: { sorting_group_id: group_p1_main }
+    lambda: 'return id(use_ble_backup).state ? id(ble1_chg).state : id(rs1_chg).state;'
+    turn_on_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_on: ble1_chg ]
+          else: [ switch.turn_on: rs1_chg ]
+    turn_off_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_off: ble1_chg ]
+          else: [ switch.turn_off: rs1_chg ]
+
+  - platform: template
+    name: "P1 Rozładowanie"
+    web_server: { sorting_group_id: group_p1_main }
+    lambda: 'return id(use_ble_backup).state ? id(ble1_dis).state : id(rs1_dis).state;'
+    turn_on_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_on: ble1_dis ]
+          else: [ switch.turn_on: rs1_dis ]
+    turn_off_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_off: ble1_dis ]
+          else: [ switch.turn_off: rs1_dis ]
+
+  - platform: template
+    name: "P2 Ładowanie"
+    web_server: { sorting_group_id: group_p2_main }
+    lambda: 'return id(use_ble_backup).state ? id(ble2_chg).state : id(rs2_chg).state;'
+    turn_on_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_on: ble2_chg ]
+          else: [ switch.turn_on: rs2_chg ]
+    turn_off_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_off: ble2_chg ]
+          else: [ switch.turn_off: rs2_chg ]
+
+  - platform: template
+    name: "P2 Rozładowanie"
+    web_server: { sorting_group_id: group_p2_main }
+    lambda: 'return id(use_ble_backup).state ? id(ble2_dis).state : id(rs2_dis).state;'
+    turn_on_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_on: ble2_dis ]
+          else: [ switch.turn_on: rs2_dis ]
+    turn_off_action:
+      - if:
+          condition: { switch.is_on: use_ble_backup }
+          then: [ switch.turn_off: ble2_dis ]
+          else: [ switch.turn_off: rs2_dis ]
+
+sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: pb_ble_1
+    total_voltage: { id: ble1_v, internal: true }
+    current: { id: ble1_i, internal: true }
+    power: { id: ble1_p, internal: true }
+    state_of_charge: { id: ble1_soc, internal: true }
+    power_tube_temperature: { id: ble1_tmos, internal: true }
+    temperature_sensor_1: { id: ble1_t1, internal: true }
+    temperature_sensor_2: { id: ble1_t2, internal: true }
+    cell_voltage_1:  { id: ble1_c1, internal: true }
+    cell_voltage_2:  { id: ble1_c2, internal: true }
+    cell_voltage_3:  { id: ble1_c3, internal: true }
+    cell_voltage_4:  { id: ble1_c4, internal: true }
+    cell_voltage_5:  { id: ble1_c5, internal: true }
+    cell_voltage_6:  { id: ble1_c6, internal: true }
+    cell_voltage_7:  { id: ble1_c7, internal: true }
+    cell_voltage_8:  { id: ble1_c8, internal: true }
+    cell_voltage_9:  { id: ble1_c9, internal: true }
+    cell_voltage_10: { id: ble1_c10, internal: true }
+    cell_voltage_11: { id: ble1_c11, internal: true }
+    cell_voltage_12: { id: ble1_c12, internal: true }
+    cell_voltage_13: { id: ble1_c13, internal: true }
+    cell_voltage_14: { id: ble1_c14, internal: true }
+    cell_voltage_15: { id: ble1_c15, internal: true }
+    cell_voltage_16: { id: ble1_c16, internal: true }
+
+  - platform: jk_bms_ble
+    jk_bms_ble_id: pb_ble_2
+    total_voltage: { id: ble2_v, internal: true }
+    current: { id: ble2_i, internal: true }
+    power: { id: ble2_p, internal: true }
+    state_of_charge: { id: ble2_soc, internal: true }
+    power_tube_temperature: { id: ble2_tmos, internal: true }
+    temperature_sensor_1: { id: ble2_t1, internal: true }
+    temperature_sensor_2: { id: ble2_t2, internal: true }
+    cell_voltage_1:  { id: ble2_c1, internal: true }
+    cell_voltage_2:  { id: ble2_c2, internal: true }
+    cell_voltage_3:  { id: ble2_c3, internal: true }
+    cell_voltage_4:  { id: ble2_c4, internal: true }
+    cell_voltage_5:  { id: ble2_c5, internal: true }
+    cell_voltage_6:  { id: ble2_c6, internal: true }
+    cell_voltage_7:  { id: ble2_c7, internal: true }
+    cell_voltage_8:  { id: ble2_c8, internal: true }
+    cell_voltage_9:  { id: ble2_c9, internal: true }
+    cell_voltage_10: { id: ble2_c10, internal: true }
+    cell_voltage_11: { id: ble2_c11, internal: true }
+    cell_voltage_12: { id: ble2_c12, internal: true }
+    cell_voltage_13: { id: ble2_c13, internal: true }
+    cell_voltage_14: { id: ble2_c14, internal: true }
+    cell_voltage_15: { id: ble2_c15, internal: true }
+    cell_voltage_16: { id: ble2_c16, internal: true }
+
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_v, internal: true, register_type: holding, address: 0x1290, value_type: U_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_i, internal: true, register_type: holding, address: 0x1298, value_type: S_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_p, internal: true, register_type: holding, address: 0x1294, value_type: U_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_soc, internal: true, register_type: holding, address: 0x12A6, value_type: U_WORD, bitmask: 0x00FF }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_tmos, internal: true, register_type: holding, address: 0x128A, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_t1, internal: true, register_type: holding, address: 0x129C, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_t2, internal: true, register_type: holding, address: 0x129E, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c1, internal: true, register_type: holding, address: 0x1200, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c2, internal: true, register_type: holding, address: 0x1202, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c3, internal: true, register_type: holding, address: 0x1204, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c4, internal: true, register_type: holding, address: 0x1206, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c5, internal: true, register_type: holding, address: 0x1208, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c6, internal: true, register_type: holding, address: 0x120A, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c7, internal: true, register_type: holding, address: 0x120C, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c8, internal: true, register_type: holding, address: 0x120E, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c9, internal: true, register_type: holding, address: 0x1210, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c10, internal: true, register_type: holding, address: 0x1212, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c11, internal: true, register_type: holding, address: 0x1214, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c12, internal: true, register_type: holding, address: 0x1216, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c13, internal: true, register_type: holding, address: 0x1218, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c14, internal: true, register_type: holding, address: 0x121A, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c15, internal: true, register_type: holding, address: 0x121C, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_1, id: rs1_c16, internal: true, register_type: holding, address: 0x121E, value_type: U_WORD, filters: [multiply: 0.001] }
+
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_v, internal: true, register_type: holding, address: 0x1290, value_type: U_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_i, internal: true, register_type: holding, address: 0x1298, value_type: S_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_p, internal: true, register_type: holding, address: 0x1294, value_type: U_DWORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_soc, internal: true, register_type: holding, address: 0x12A6, value_type: U_WORD, bitmask: 0x00FF }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_tmos, internal: true, register_type: holding, address: 0x128A, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_t1, internal: true, register_type: holding, address: 0x129C, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_t2, internal: true, register_type: holding, address: 0x129E, value_type: S_WORD, filters: [multiply: 0.1] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c1, internal: true, register_type: holding, address: 0x1200, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c2, internal: true, register_type: holding, address: 0x1202, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c3, internal: true, register_type: holding, address: 0x1204, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c4, internal: true, register_type: holding, address: 0x1206, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c5, internal: true, register_type: holding, address: 0x1208, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c6, internal: true, register_type: holding, address: 0x120A, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c7, internal: true, register_type: holding, address: 0x120C, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c8, internal: true, register_type: holding, address: 0x120E, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c9, internal: true, register_type: holding, address: 0x1210, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c10, internal: true, register_type: holding, address: 0x1212, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c11, internal: true, register_type: holding, address: 0x1214, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c12, internal: true, register_type: holding, address: 0x1216, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c13, internal: true, register_type: holding, address: 0x1218, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c14, internal: true, register_type: holding, address: 0x121A, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c15, internal: true, register_type: holding, address: 0x121C, value_type: U_WORD, filters: [multiply: 0.001] }
+  - { platform: modbus_controller, modbus_controller_id: pb_rs485_2, id: rs2_c16, internal: true, register_type: holding, address: 0x121E, value_type: U_WORD, filters: [multiply: 0.001] }
+
+  - platform: template
+    name: "MAGAZYN: Prąd Całkowity (P1+P2)"
+    unit_of_measurement: "A"
+    accuracy_decimals: 2
+    device_class: current
+    web_server: { sorting_group_id: group_system, sorting_weight: 8 }
+    lambda: 'return id(p1_v_tot).state > 0 ? (id(p1_i_tot).state + id(p2_i_tot).state) : NAN;'
+
+  - platform: template
+    name: "MAGAZYN: Średni SOC (P1+P2)"
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    device_class: battery
+    web_server: { sorting_group_id: group_system, sorting_weight: 9 }
+    lambda: 'return (id(p1_soc_tot).state + id(p2_soc_tot).state) / 2.0;'
+
+  - { platform: template, id: p1_v_tot, name: "P1 Napięcie Pakietu", unit_of_measurement: "V", accuracy_decimals: 2, device_class: voltage, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_v).state : id(rs1_v).state;' }
+  - { platform: template, id: p1_i_tot, name: "P1 Prąd", unit_of_measurement: "A", accuracy_decimals: 2, device_class: current, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_i).state : id(rs1_i).state;' }
+  - { platform: template, name: "P1 Moc", unit_of_measurement: "W", accuracy_decimals: 1, device_class: power, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_p).state : (id(rs1_v).state * id(rs1_i).state);' }
+  - { platform: template, id: p1_soc_tot, name: "P1 SOC", unit_of_measurement: "%", accuracy_decimals: 0, device_class: battery, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_soc).state : id(rs1_soc).state;' }
+  - { platform: template, name: "P1 Temp MOS", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_tmos).state : id(rs1_tmos).state;' }
+  - { platform: template, name: "P1 Temp 1", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_t1).state : id(rs1_t1).state;' }
+  - { platform: template, name: "P1 Temp 2", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p1_main }, lambda: 'return id(use_ble_backup).state ? id(ble1_t2).state : id(rs1_t2).state;' }
+
+  - { platform: template, name: "P1 Ogniwo 01", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c1).state : id(rs1_c1).state;' }
+  - { platform: template, name: "P1 Ogniwo 02", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c2).state : id(rs1_c2).state;' }
+  - { platform: template, name: "P1 Ogniwo 03", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c3).state : id(rs1_c3).state;' }
+  - { platform: template, name: "P1 Ogniwo 04", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c4).state : id(rs1_c4).state;' }
+  - { platform: template, name: "P1 Ogniwo 05", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c5).state : id(rs1_c5).state;' }
+  - { platform: template, name: "P1 Ogniwo 06", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c6).state : id(rs1_c6).state;' }
+  - { platform: template, name: "P1 Ogniwo 07", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c7).state : id(rs1_c7).state;' }
+  - { platform: template, name: "P1 Ogniwo 08", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c8).state : id(rs1_c8).state;' }
+  - { platform: template, name: "P1 Ogniwo 09", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c9).state : id(rs1_c9).state;' }
+  - { platform: template, name: "P1 Ogniwo 10", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c10).state : id(rs1_c10).state;' }
+  - { platform: template, name: "P1 Ogniwo 11", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c11).state : id(rs1_c11).state;' }
+  - { platform: template, name: "P1 Ogniwo 12", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c12).state : id(rs1_c12).state;' }
+  - { platform: template, name: "P1 Ogniwo 13", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c13).state : id(rs1_c13).state;' }
+  - { platform: template, name: "P1 Ogniwo 14", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c14).state : id(rs1_c14).state;' }
+  - { platform: template, name: "P1 Ogniwo 15", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c15).state : id(rs1_c15).state;' }
+  - { platform: template, name: "P1 Ogniwo 16", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p1_cells }, lambda: 'return id(use_ble_backup).state ? id(ble1_c16).state : id(rs1_c16).state;' }
+
+  - { platform: template, id: p2_v_tot, name: "P2 Napięcie Pakietu", unit_of_measurement: "V", accuracy_decimals: 2, device_class: voltage, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_v).state : id(rs2_v).state;' }
+  - { platform: template, id: p2_i_tot, name: "P2 Prąd", unit_of_measurement: "A", accuracy_decimals: 2, device_class: current, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_i).state : id(rs2_i).state;' }
+  - { platform: template, name: "P2 Moc", unit_of_measurement: "W", accuracy_decimals: 1, device_class: power, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_p).state : (id(rs2_v).state * id(rs2_i).state);' }
+  - { platform: template, id: p2_soc_tot, name: "P2 SOC", unit_of_measurement: "%", accuracy_decimals: 0, device_class: battery, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_soc).state : id(rs2_soc).state;' }
+  - { platform: template, name: "P2 Temp MOS", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_tmos).state : id(rs2_tmos).state;' }
+  - { platform: template, name: "P2 Temp 1", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_t1).state : id(rs2_t1).state;' }
+  - { platform: template, name: "P2 Temp 2", unit_of_measurement: "°C", accuracy_decimals: 1, device_class: temperature, web_server: { sorting_group_id: group_p2_main }, lambda: 'return id(use_ble_backup).state ? id(ble2_t2).state : id(rs2_t2).state;' }
+
+  - { platform: template, name: "P2 Ogniwo 01", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c1).state : id(rs2_c1).state;' }
+  - { platform: template, name: "P2 Ogniwo 02", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c2).state : id(rs2_c2).state;' }
+  - { platform: template, name: "P2 Ogniwo 03", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c3).state : id(rs2_c3).state;' }
+  - { platform: template, name: "P2 Ogniwo 04", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c4).state : id(rs2_c4).state;' }
+  - { platform: template, name: "P2 Ogniwo 05", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c5).state : id(rs2_c5).state;' }
+  - { platform: template, name: "P2 Ogniwo 06", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c6).state : id(rs2_c6).state;' }
+  - { platform: template, name: "P2 Ogniwo 07", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c7).state : id(rs2_c7).state;' }
+  - { platform: template, name: "P2 Ogniwo 08", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c8).state : id(rs2_c8).state;' }
+  - { platform: template, name: "P2 Ogniwo 09", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c9).state : id(rs2_c9).state;' }
+  - { platform: template, name: "P2 Ogniwo 10", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c10).state : id(rs2_c10).state;' }
+  - { platform: template, name: "P2 Ogniwo 11", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c11).state : id(rs2_c11).state;' }
+  - { platform: template, name: "P2 Ogniwo 12", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c12).state : id(rs2_c12).state;' }
+  - { platform: template, name: "P2 Ogniwo 13", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c13).state : id(rs2_c13).state;' }
+  - { platform: template, name: "P2 Ogniwo 14", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c14).state : id(rs2_c14).state;' }
+  - { platform: template, name: "P2 Ogniwo 15", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c15).state : id(rs2_c15).state;' }
+  - { platform: template, name: "P2 Ogniwo 16", unit_of_measurement: "V", accuracy_decimals: 3, web_server: { sorting_group_id: group_p2_cells }, lambda: 'return id(use_ble_backup).state ? id(ble2_c16).state : id(rs2_c16).state;' }
